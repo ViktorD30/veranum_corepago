@@ -3,6 +3,8 @@ package com.veranum.corepago.exception;
 import com.veranum.corepago.dto.ApiResponse;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -82,5 +84,37 @@ public class GlobalExceptionHandler {
                         null
                 )
         );
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Object>> manejarAccesoDenegado(
+            AccessDeniedException ex) {
+
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ApiResponse<>(
+                    403,
+                    ex.getMessage(),
+                    true,
+                    null
+                ));
+    }
+
+    @ExceptionHandler(MicroservicioException.class)
+    public ResponseEntity<ApiResponse<Object>> manejarMicroservicio(
+            MicroservicioException ex) {
+
+        ResponseEntity.BodyBuilder response =
+            ResponseEntity.status(ex.getStatus());
+
+        if (ex.getStatus() == HttpStatus.UNAUTHORIZED) {
+            response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        }
+
+        return response.body(new ApiResponse<>(
+            ex.getStatus().value(),
+            ex.getMessage(),
+            true,
+            null
+        ));
     }
 }

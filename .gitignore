@@ -31,3 +31,11 @@ build/
 
 ### VS Code ###
 .vscode/
+
+
+.env
+.env.*
+!.env.example
+token_jwt*.txt
+hs_err_pid*.log
+replay_pid*.log

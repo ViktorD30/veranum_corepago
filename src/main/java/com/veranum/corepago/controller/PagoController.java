@@ -9,6 +9,10 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +22,7 @@ import java.util.List;
 
 
 
+@SecurityRequirement(name = "bearerAuth")
 @RestController
 @RequestMapping("/api/v1/pagos")
 @Tag(
@@ -54,10 +59,10 @@ public class PagoController {
 
     @PostMapping
     public ResponseEntity<ApiResponse<PagoResponse>> crearPago(
-            @Valid @RequestBody PagoRequest request) {
+            @Valid @RequestBody PagoRequest request, @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
 
         PagoResponse pago =
-                pagoService.crearPago(request);
+                pagoService.crearPago(request, jwt.getSubject(), jwt.getClaimAsString("rol"));
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(
@@ -115,10 +120,10 @@ public class PagoController {
 })
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<PagoResponse>> obtenerPorId(
-            @PathVariable Long id) {
+            @PathVariable Long id, @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
 
         PagoResponse pago =
-                pagoService.obtenerPorId(id);
+                pagoService.obtenerPorId(id, jwt.getSubject(), jwt.getClaimAsString("rol"));
 
         return ResponseEntity.ok(
                 new ApiResponse<>(
@@ -143,10 +148,10 @@ public class PagoController {
 
     @GetMapping("/reserva/{reservaId}")
     public ResponseEntity<ApiResponse<List<PagoResponse>>> obtenerPorReserva(
-            @PathVariable Long reservaId) {
+            @PathVariable Long reservaId, @Parameter(hidden = true) @AuthenticationPrincipal Jwt jwt) {
 
         List<PagoResponse> pagos =
-                pagoService.obtenerPorReserva(reservaId);
+                pagoService.obtenerPorReserva(reservaId, jwt.getSubject(), jwt.getClaimAsString("rol"));
 
         return ResponseEntity.ok(
                 new ApiResponse<>(
