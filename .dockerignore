@@ -1,0 +1,12 @@
+**
+!pom.xml
+!src/
+!src/**
+**/.env
+**/.env.*
+**/.aws/
+**/credentials
+**/*.log
+**/*.pem
+**/*.ppk
+**/token_jwt*.txt

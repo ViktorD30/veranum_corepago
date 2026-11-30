@@ -1,0 +1,389 @@
+name: CI-CD Core Pago
+
+on:
+  push:
+    branches:
+      - main
+      - feature/ep3-ci-cd
+
+  pull_request:
+    branches:
+      - main
+      - develop
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  build-test:
+
+    name: Build, Test y Docker Build
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    steps:
+
+      - name: Descargar codigo fuente
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Verificar entorno
+        run: |
+          java -version
+          mvn -version
+          docker --version
+
+      - name: Compilar y ejecutar pruebas
+        run: mvn -B -ntp clean verify
+
+      - name: Construir imagen Docker
+        run: |
+          docker build \
+            -t veranum-corepago:ci \
+            .
+
+      - name: Verificar imagen Docker
+        run: |
+          docker image inspect veranum-corepago:ci
+
+          docker images veranum-corepago
+
+      - name: Exportar imagen Docker
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ep3-ci-cd'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker save veranum-corepago:ci | gzip -1 > "$RUNNER_TEMP/veranum-corepago.tar.gz"
+          ls -lh "$RUNNER_TEMP/veranum-corepago.tar.gz"
+
+      - name: Subir imagen como artefacto
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ep3-ci-cd'
+        uses: actions/upload-artifact@v7
+        with:
+          name: veranum-corepago-image
+          path: ${{ runner.temp }}/veranum-corepago.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  validate-aws:
+
+    name: Publicar en ECR y desplegar en Swarm
+
+    needs: build-test
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/ep3-ci-cd'
+
+    runs-on: ubuntu-latest
+
+    environment: aws-academy
+
+    concurrency:
+      group: veranum-corepago-deploy
+      cancel-in-progress: false
+
+    timeout-minutes: 30
+
+    steps:
+
+      - name: Validar acceso a AWS Academy
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_PAGER: ""
+        run: |
+          set -euo pipefail
+
+          echo "=== VERSION AWS CLI ==="
+          aws --version
+
+          echo "=== VALIDAR FORMATO DE SECRETOS ==="
+
+          ERRORES=0
+
+          if [[ "$AWS_ACCESS_KEY_ID" =~ ^ASIA[A-Z0-9]{16}$ ]]; then
+            echo "AWS_ACCESS_KEY_ID: FORMATO OK"
+          else
+            echo "AWS_ACCESS_KEY_ID: FORMATO INCORRECTO"
+            ERRORES=1
+          fi
+
+          if [[ "$AWS_SECRET_ACCESS_KEY" =~ ^[A-Za-z0-9/+=]{40}$ ]]; then
+            echo "AWS_SECRET_ACCESS_KEY: FORMATO OK"
+          else
+            echo "AWS_SECRET_ACCESS_KEY: FORMATO INCORRECTO"
+            ERRORES=1
+          fi
+
+          if [[ -n "$AWS_SESSION_TOKEN" && ! "$AWS_SESSION_TOKEN" =~ [[:space:]] ]]; then
+            echo "AWS_SESSION_TOKEN: FORMATO BASICO OK"
+          else
+            echo "AWS_SESSION_TOKEN: FORMATO INCORRECTO"
+            ERRORES=1
+          fi
+
+          if [ "$ERRORES" -ne 0 ]; then
+            echo "ERROR: Revisar secretos AWS"
+            exit 1
+          fi
+
+          echo "FORMATO DE CREDENCIALES VALIDADO"
+
+          echo "=== VALIDAR CUENTA AWS ==="
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+
+          if [ "$ACCOUNT" != "240836016049" ]; then
+            echo "ERROR: Cuenta AWS incorrecta"
+            exit 1
+          fi
+
+          echo "AUTENTICACION AWS CORRECTA"
+
+          echo "=== VALIDAR AMAZON ECR ==="
+          REPO_ECR="veranum-corepago"
+
+          echo "=== APROVISIONAMIENTO AUTOMATICO ECR ==="
+
+          if ECR_CHECK=$(aws ecr describe-repositories --repository-names "$REPO_ECR" 2>&1); then
+            echo "Repositorio ECR existente"
+          elif [[ "$ECR_CHECK" == *RepositoryNotFoundException* ]]; then
+            aws ecr create-repository \
+              --repository-name "$REPO_ECR" \
+              --image-tag-mutability IMMUTABLE \
+              --encryption-configuration encryptionType=AES256 \
+              --query 'repository.repositoryUri' \
+              --output text
+            echo "REPOSITORIO ECR CREADO AUTOMATICAMENTE"
+          else
+            echo "$ECR_CHECK"
+            exit 1
+          fi
+          aws ecr describe-repositories \
+            --repository-names veranum-corepago \
+            --query 'repositories[].repositoryName' \
+            --output table
+
+          echo "=== VALIDAR AMAZON SSM ==="
+          aws ssm describe-instance-information \
+            --query 'InstanceInformationList[].{Instancia:InstanceId,Estado:PingStatus}' \
+            --output table
+
+          echo "=== VALIDACION AWS COMPLETADA ==="
+
+      - name: Descargar imagen Docker
+        uses: actions/download-artifact@v8
+        with:
+          name: veranum-corepago-image
+          path: ${{ runner.temp }}/veranum-image
+
+      - name: Cargar imagen Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker load -i "$RUNNER_TEMP/veranum-image/veranum-corepago.tar.gz"
+
+          docker image inspect veranum-corepago:ci \
+            --format '{{.Id}}'
+
+      - name: Publicar imagen en Amazon ECR
+        id: publish-ecr
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_PAGER: ""
+        run: |
+          set -euo pipefail
+
+          REGISTRY="240836016049.dkr.ecr.us-east-1.amazonaws.com"
+          REPOSITORY="veranum-corepago"
+          TAG="sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          IMAGE_URI="${REGISTRY}/${REPOSITORY}:${TAG}"
+
+          export DOCKER_CONFIG="$(mktemp -d)"
+
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+
+          echo "=== AUTENTICAR DOCKER EN ECR ==="
+
+          aws ecr get-login-password --region us-east-1 \
+            | docker login \
+                --username AWS \
+                --password-stdin "$REGISTRY"
+
+          echo "=== ETIQUETAR IMAGEN ==="
+
+          docker tag veranum-corepago:ci "$IMAGE_URI"
+
+          echo "=== PUBLICAR IMAGEN EN ECR ==="
+
+          docker push "$IMAGE_URI"
+
+          echo "=== VERIFICAR IMAGEN PUBLICADA ==="
+
+          DIGEST=$(aws ecr describe-images \
+            --repository-name "$REPOSITORY" \
+            --image-ids imageTag="$TAG" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)
+
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "ERROR: Digest de imagen invalido"
+            exit 1
+          fi
+
+          echo "IMAGEN: $IMAGE_URI"
+          echo "DIGEST: $DIGEST"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "PUBLICACION EN ECR COMPLETADA"
+
+          docker logout "$REGISTRY"
+
+
+      - name: Desplegar Core Pago mediante SSM
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_PAGER: ""
+          DIGEST: ${{ steps.publish-ecr.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          MANAGER_ID="i-07609b900f2921bbf"
+          WORKER_ID="i-0e939c4781b641ccd"
+
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "ERROR: Digest invalido"
+            exit 1
+          fi
+
+          wait_ssm() {
+            local command_id="$1"
+            local instance="$2"
+            local deadline=$((SECONDS + 780))
+            local status
+
+            while (( SECONDS < deadline )); do
+              status=$(aws ssm get-command-invocation \
+                --command-id "$command_id" \
+                --instance-id "$instance" \
+                --query Status \
+                --output text 2>/dev/null) || status="Waiting"
+
+              echo "Instancia: $instance | Estado: $status"
+
+              case "$status" in
+                Pending|InProgress|Delayed|Waiting|Cancelling)
+                  sleep 5
+                  ;;
+                *)
+                  aws ssm get-command-invocation \
+                    --command-id "$command_id" \
+                    --instance-id "$instance" \
+                    --query '{Estado:Status,Codigo:ResponseCode,Salida:StandardOutputContent,Errores:StandardErrorContent}' \
+                    --output json
+
+                  [[ "$status" == "Success" ]]
+                  return $?
+                  ;;
+              esac
+            done
+
+            echo "ERROR: Tiempo de espera SSM agotado"
+            return 1
+          }
+
+          echo "=== PREPARAR NUEVA IMAGEN EN AMBOS NODOS ==="
+
+          PREPARE=$(cat <<'BASH'
+          set -euo pipefail
+
+          export AWS_DEFAULT_REGION=us-east-1
+          export AWS_PAGER=""
+
+          REGISTRY="240836016049.dkr.ecr.us-east-1.amazonaws.com"
+          IMAGE="${REGISTRY}/veranum-corepago@$1"
+
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+
+          aws ecr get-login-password --region us-east-1 \
+            | docker login --username AWS --password-stdin "$REGISTRY"
+
+          docker pull "$IMAGE"
+
+          docker image inspect "$IMAGE" \
+            --format '{{json .RepoDigests}}'
+
+          docker logout "$REGISTRY"
+
+          echo "IMAGEN PREPARADA CORRECTAMENTE"
+          BASH
+          )
+
+          PARAMS=$(python3 -c '
+          import json, shlex, sys
+          command = "bash -c " + shlex.quote(sys.argv[1]) + " _ " + shlex.quote(sys.argv[2])
+          print(json.dumps({"commands": [command], "executionTimeout": ["300"]}))
+          ' "$PREPARE" "$DIGEST")
+
+          PREPARE_ID=$(aws ssm send-command \
+            --instance-ids "$MANAGER_ID" "$WORKER_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "Preparar imagen Core Pago" \
+            --timeout-seconds 120 \
+            --parameters "$PARAMS" \
+            --query 'Command.CommandId' \
+            --output text)
+
+          echo "COMMAND_ID: $PREPARE_ID"
+
+          wait_ssm "$PREPARE_ID" "$MANAGER_ID"
+          wait_ssm "$PREPARE_ID" "$WORKER_ID"
+
+          echo "=== INICIAR DESPLIEGUE AUTOMATICO ==="
+
+          PARAMS=$(python3 -c '
+          import json, sys
+          command = "/usr/local/sbin/veranum-deploy-corepago.sh " + sys.argv[1]
+          print(json.dumps({"commands": [command], "executionTimeout": ["600"]}))
+          ' "$DIGEST")
+
+          DEPLOY_ID=$(aws ssm send-command \
+            --instance-ids "$MANAGER_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "Desplegar Core Pago desde GitHub Actions" \
+            --timeout-seconds 120 \
+            --parameters "$PARAMS" \
+            --query 'Command.CommandId' \
+            --output text)
+
+          echo "COMMAND_ID: $DEPLOY_ID"
+
+          wait_ssm "$DEPLOY_ID" "$MANAGER_ID"
+
+          echo "=== DESPLIEGUE CONTINUO COMPLETADO ==="
+          echo "DIGEST DESPLEGADO: $DIGEST"
