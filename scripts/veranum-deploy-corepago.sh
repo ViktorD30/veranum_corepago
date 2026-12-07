@@ -7,7 +7,7 @@ export AWS_DEFAULT_REGION=us-east-1
 export AWS_PAGER=""
 
 SERVICE="veranum-cloud_corepago"
-REGISTRY="240836016049.dkr.ecr.us-east-1.amazonaws.com"
+REGISTRY="639736476479.dkr.ecr.us-east-1.amazonaws.com"
 REPOSITORY="veranum-corepago"
 ENDPOINT="http://127.0.0.1:8084/v3/api-docs"
 
@@ -111,7 +111,7 @@ ACCOUNT=$(aws sts get-caller-identity \
     --query Account \
     --output text)
 
-if [ "$ACCOUNT" != "240836016049" ]; then
+if [ "$ACCOUNT" != "639736476479" ]; then
     echo "ERROR: Cuenta AWS incorrecta"
     exit 1
 fi

@@ -149,7 +149,7 @@ jobs:
           echo "=== VALIDAR CUENTA AWS ==="
           ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 
-          if [ "$ACCOUNT" != "240836016049" ]; then
+          if [ "$ACCOUNT" != "639736476479" ]; then
             echo "ERROR: Cuenta AWS incorrecta"
             exit 1
           fi
@@ -215,7 +215,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          REGISTRY="240836016049.dkr.ecr.us-east-1.amazonaws.com"
+          REGISTRY="639736476479.dkr.ecr.us-east-1.amazonaws.com"
           REPOSITORY="veranum-corepago"
           TAG="sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           IMAGE_URI="${REGISTRY}/${REPOSITORY}:${TAG}"
@@ -272,8 +272,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          MANAGER_ID="i-07609b900f2921bbf"
-          WORKER_ID="i-0e939c4781b641ccd"
+          MANAGER_ID="i-006fdca2ea7add228"
+          WORKER_ID="i-0fc923661ddc031cb"
 
           if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo "ERROR: Digest invalido"
@@ -324,7 +324,7 @@ jobs:
           export AWS_DEFAULT_REGION=us-east-1
           export AWS_PAGER=""
 
-          REGISTRY="240836016049.dkr.ecr.us-east-1.amazonaws.com"
+          REGISTRY="639736476479.dkr.ecr.us-east-1.amazonaws.com"
           IMAGE="${REGISTRY}/veranum-corepago@$1"
 
           export DOCKER_CONFIG="$(mktemp -d)"
